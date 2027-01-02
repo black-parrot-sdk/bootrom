@@ -14,6 +14,32 @@
 
 #define CFG_CORE_OFFSET 24
 
+// Tile 0's parameter ROM, in its config block, from libperch
+#include <bp_aviary.h>
+#define PARAM_OFFSET(addr) ((addr) - PARAM_ROM_BASE_ADDR)
+
+// Copies the CCE microcode into the instruction RAM of the tile whose config
+//   offset is in \tile, if a4 is set. Clobbers t0-t5
+.macro LOAD_UCODE tile
+#ifndef COH_PROTO_none
+    beqz a4, 2f
+    la t0, cce_ucode_bin
+    li t1, CFG_CCE_UCODE_BASE_ADDR
+    or t1, t1, \tile
+    li t2, CCE_INSTR_END
+1:
+    lwu t3, 0(t0)
+    lwu t4, 4(t0)
+    slli t5, t4, 32
+    or t5, t5, t3
+    sd t5, 0(t1)
+    addi t0, t0, 8
+    addi t1, t1, 8
+    bne t5, t2, 1b
+2:
+#endif
+.endm
+
 #define _INCBIN(x) .incbin #x
 
 .section .bootrom.text
@@ -58,24 +84,45 @@ _start:
     csrr t6, mhartid
     slli t6, t6, CFG_CORE_OFFSET
 
-#ifndef COH_PROTO_none
+    // a4 says whether the CCEs take microcode: only ucode and hybrid CCEs do.
+    //   Without a parameter ROM, load it
+    li a4, 1
+    li a0, PARAM_ROM_BASE_ADDR
+    lwu t0, PARAM_OFFSET(PARAM_SENTINEL)(a0)
+    li t1, PARAM_SENTINEL_VALUE
+    bne t0, t1, load_ucode
+    lwu t0, PARAM_OFFSET(PARAM_CCE_TYPE)(a0)
+    xori t1, t0, PARAM_E_CCE_UCODE
+    seqz t1, t1
+    xori t2, t0, PARAM_E_CCE_HYBRID
+    seqz t2, t2
+    or a4, t1, t2
+
+    // Hart 0 also sets up the L2E tiles, which follow the cores and have a CCE
+    //   and no core. LCEs wait for a sync from every CCE, so the caches can't
+    //   start until these CCEs do. Without a ROM, there are none to set up
+    bnez t6, load_ucode
+    lwu t0, PARAM_OFFSET(PARAM_CC_X_DIM)(a0)
+    lwu t1, PARAM_OFFSET(PARAM_CC_Y_DIM)(a0)
+    lwu t2, PARAM_OFFSET(PARAM_MC_Y_DIM)(a0)
+    // The L2E tiles are a row of CC_X_DIM per MC_Y_DIM, numbered after the cores
+    mul a1, t0, t1
+    mul a2, t0, t2
+    add a2, a2, a1
+load_l2e:
+    bgeu a1, a2, load_ucode
+    slli a3, a1, CFG_CORE_OFFSET
+    LOAD_UCODE a3
+    li t0, 1
+    li t1, CFG_CCE_MODE_ADDR
+    or t1, t1, a3
+    sw t0, 0(t1)
+    addi a1, a1, 1
+    j load_l2e
+
     // Copy CCE microcode from bootrom to CCE instruction RAM
-    // TODO: Do not need to do this copy if there's not a programmable
-    //    CCE. Should first query platform data
-    la t0, cce_ucode_bin
-    li t1, CFG_CCE_UCODE_BASE_ADDR
-    or t1, t1, t6
-    li t2, CCE_INSTR_END
 load_ucode:
-    lwu t3, 0(t0)
-    lwu t4, 4(t0)
-    slli t5, t4, 32
-    or t5, t5, t3
-    sd t5, 0(t1)
-    addi t0, t0, 8
-    addi t1, t1, 8
-    bne t5, t2, load_ucode
-#endif
+    LOAD_UCODE t6
 
     // Load the configuration data for the core. This switches the cache modes
     //   to enable coherent, cached memory requests
@@ -117,6 +164,11 @@ load_config:
     li t4, 0
     li t5, 0
     li t6, 0
+    li a0, 0
+    li a1, 0
+    li a2, 0
+    li a3, 0
+    li a4, 0
 
     dret
 // Should not get here
