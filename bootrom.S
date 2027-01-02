@@ -17,8 +17,6 @@
 // Tile 0's parameter ROM, in its config block, from libperch
 #include <bp_aviary.h>
 #define PARAM_OFFSET(addr) ((addr) - PARAM_ROM_BASE_ADDR)
-// bp_cce_type_e: ucode and hybrid CCEs (2 and 3) run microcode; uce and fsm don't
-#define CCE_TYPE_UCODE 2
 
 // Copies the CCE microcode into the instruction RAM of the tile whose config
 //   offset is in \tile, if a4 is set. Clobbers t0-t5
@@ -86,15 +84,19 @@ _start:
     csrr t6, mhartid
     slli t6, t6, CFG_CORE_OFFSET
 
-    // a4 says whether the CCEs take microcode. Without a parameter ROM, load it
+    // a4 says whether the CCEs take microcode: only ucode and hybrid CCEs do.
+    //   Without a parameter ROM, load it
     li a4, 1
     li a0, PARAM_ROM_BASE_ADDR
     lwu t0, PARAM_OFFSET(PARAM_SENTINEL)(a0)
     li t1, PARAM_SENTINEL_VALUE
     bne t0, t1, load_ucode
     lwu t0, PARAM_OFFSET(PARAM_CCE_TYPE)(a0)
-    sltiu a4, t0, CCE_TYPE_UCODE
-    xori a4, a4, 1
+    xori t1, t0, PARAM_E_CCE_UCODE
+    seqz t1, t1
+    xori t2, t0, PARAM_E_CCE_HYBRID
+    seqz t2, t2
+    or a4, t1, t2
 
     // Hart 0 also sets up the L2E tiles, which follow the cores and have a CCE
     //   and no core. LCEs wait for a sync from every CCE, so the caches can't
