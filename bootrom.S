@@ -17,13 +17,14 @@
 // Tile 0's parameter ROM, in its config block, from libperch
 #include <bp_aviary.h>
 #define PARAM_OFFSET(addr) ((addr) - PARAM_ROM_BASE_ADDR)
+// bp_cce_type_e: ucode and hybrid CCEs (2 and 3) run microcode; uce and fsm don't
+#define CCE_TYPE_UCODE 2
 
 // Copies the CCE microcode into the instruction RAM of the tile whose config
-//   offset is in \tile. Clobbers t0-t5
+//   offset is in \tile, if a4 is set. Clobbers t0-t5
 .macro LOAD_UCODE tile
 #ifndef COH_PROTO_none
-    // TODO: Do not need to do this copy if there's not a programmable
-    //    CCE. Should first query platform data
+    beqz a4, 2f
     la t0, cce_ucode_bin
     li t1, CFG_CCE_UCODE_BASE_ADDR
     or t1, t1, \tile
@@ -37,6 +38,7 @@
     addi t0, t0, 8
     addi t1, t1, 8
     bne t5, t2, 1b
+2:
 #endif
 .endm
 
@@ -84,15 +86,20 @@ _start:
     csrr t6, mhartid
     slli t6, t6, CFG_CORE_OFFSET
 
-    // Hart 0 also sets up the L2E tiles, which follow the cores and have a CCE
-    //   and no core. LCEs wait for a sync from every CCE, so the caches can't
-    //   start until these CCEs do. The counts come from the parameter ROM;
-    //   without one, there are no L2E tiles to set up
-    bnez t6, load_ucode
+    // a4 says whether the CCEs take microcode. Without a parameter ROM, load it
+    li a4, 1
     li a0, PARAM_ROM_BASE_ADDR
     lwu t0, PARAM_OFFSET(PARAM_SENTINEL)(a0)
     li t1, PARAM_SENTINEL_VALUE
     bne t0, t1, load_ucode
+    lwu t0, PARAM_OFFSET(PARAM_CCE_TYPE)(a0)
+    sltiu a4, t0, CCE_TYPE_UCODE
+    xori a4, a4, 1
+
+    // Hart 0 also sets up the L2E tiles, which follow the cores and have a CCE
+    //   and no core. LCEs wait for a sync from every CCE, so the caches can't
+    //   start until these CCEs do. Without a ROM, there are none to set up
+    bnez t6, load_ucode
     lwu t0, PARAM_OFFSET(PARAM_CC_X_DIM)(a0)
     lwu t1, PARAM_OFFSET(PARAM_CC_Y_DIM)(a0)
     lwu t2, PARAM_OFFSET(PARAM_MC_Y_DIM)(a0)
@@ -159,6 +166,7 @@ load_config:
     li a1, 0
     li a2, 0
     li a3, 0
+    li a4, 0
 
     dret
 // Should not get here
