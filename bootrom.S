@@ -14,14 +14,9 @@
 
 #define CFG_CORE_OFFSET 24
 
-// Tile 0's parameter ROM, in its config block, and the fields used here. The
-//   offsets are bp_aviary.h's; the sentinel check catches a ROM that moved them
-#define PARAM_ROM_ADDR       0x00201000
-#define PARAM_CC_X_DIM       0x000
-#define PARAM_CC_Y_DIM       0x004
-#define PARAM_MC_Y_DIM       0x00c
-#define PARAM_SENTINEL       0x154
-#define PARAM_SENTINEL_VALUE 0x4c415354
+// Tile 0's parameter ROM, in its config block, from libperch
+#include <bp_aviary.h>
+#define PARAM_OFFSET(addr) ((addr) - PARAM_ROM_BASE_ADDR)
 
 // Copies the CCE microcode into the instruction RAM of the tile whose config
 //   offset is in \tile. Clobbers t0-t5
@@ -94,13 +89,13 @@ _start:
     //   start until these CCEs do. The counts come from the parameter ROM;
     //   without one, there are no L2E tiles to set up
     bnez t6, load_ucode
-    li a0, PARAM_ROM_ADDR
-    lwu t0, PARAM_SENTINEL(a0)
+    li a0, PARAM_ROM_BASE_ADDR
+    lwu t0, PARAM_OFFSET(PARAM_SENTINEL)(a0)
     li t1, PARAM_SENTINEL_VALUE
     bne t0, t1, load_ucode
-    lwu t0, PARAM_CC_X_DIM(a0)
-    lwu t1, PARAM_CC_Y_DIM(a0)
-    lwu t2, PARAM_MC_Y_DIM(a0)
+    lwu t0, PARAM_OFFSET(PARAM_CC_X_DIM)(a0)
+    lwu t1, PARAM_OFFSET(PARAM_CC_Y_DIM)(a0)
+    lwu t2, PARAM_OFFSET(PARAM_MC_Y_DIM)(a0)
     // The L2E tiles are a row of CC_X_DIM per MC_Y_DIM, numbered after the cores
     mul a1, t0, t1
     mul a2, t0, t2
